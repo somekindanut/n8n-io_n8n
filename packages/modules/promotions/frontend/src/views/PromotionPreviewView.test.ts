@@ -772,10 +772,27 @@ describe('PromotionPreviewView', () => {
 			expect(getByTestId('promotion-review-blocker')).toHaveTextContent('A review is open');
 			expect(queryByTestId('promotion-preview-tree')).not.toBeInTheDocument();
 			expect(queryByTestId('promotion-preview-empty')).not.toBeInTheDocument();
-			expect(getByTestId('promotion-preview-submit')).toBeDisabled();
+
+			const submit = getByTestId('promotion-preview-submit');
+			expect(submit).toHaveAttribute('aria-disabled', 'true');
+			await userEvent.click(submit);
+			expect(queryByTestId('promote-selection-dialog')).not.toBeInTheDocument();
 
 			await userEvent.click(getByText('Open the Inbox'));
 			await waitFor(() => expect(router.currentRoute.value.name).toBe(INBOX_VIEW));
+		});
+
+		// LIGO-1697
+		it('should explain why Promote is disabled when the user hovers over it', async () => {
+			const { getByRole, findByRole } = await renderBlocked(true);
+			const promoteButton = getByRole('button', { name: 'Promote changes' });
+			expect(promoteButton).toBeVisible();
+
+			await userEvent.hover(promoteButton);
+
+			expect(await findByRole('tooltip', { hidden: true })).toHaveTextContent(
+				'The changes of this project are in an open review. You can promote again when the review is merged or closed.',
+			);
 		});
 
 		it('should ask for an admin when the user cannot read the review', async () => {
