@@ -384,6 +384,7 @@ export {
 	DependencyListPublicDto,
 	ListDependenciesQueryDto,
 	type DependencyPublicType,
+	type PublicDependencyType,
 } from './dependencies/dependency-public.dto';
 export { TagIdsPublicDto, WorkflowTagsPublicDto } from './workflows/workflow-tags-public.dto';
 export { CreateWorkflowPublicDto } from './workflows/create-workflow-public.dto';
