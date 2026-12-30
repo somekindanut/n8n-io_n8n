@@ -43,6 +43,7 @@ import {
 	type SimulationSessionInit,
 } from './simulation-session';
 import type { SimulationWorldStore } from './simulation-world-store';
+import { TestChatModelService } from './test-chat-model.service';
 import { SIMULATOR_BACKENDS, TestChatSimulatorFlag } from './test-chat-simulator-flag';
 import {
 	type OpenWorldInput,
@@ -51,6 +52,7 @@ import {
 	type SimulationBackend,
 	type SimulationBackendId,
 	type SimulationWorld,
+	type SimulatorModel,
 	SimulatorUnavailableError,
 	type WorldLostReason,
 } from './tool-simulation.contracts';
@@ -192,6 +194,7 @@ export class SimulationSessionService {
 		private readonly credentialsFinder: CredentialsFinderService,
 		private readonly telemetry: TelemetryProxy,
 		private readonly simulatorFlag: TestChatSimulatorFlag,
+		private readonly testChatModel: TestChatModelService,
 	) {}
 
 	private backendFor(choice: TestChatSimulatorChoice): SimulationBackend | undefined {
@@ -393,6 +396,7 @@ export class SimulationSessionService {
 				await this.capabilitiesFor(
 					await this.describeAgent(input.agentId, input.projectId),
 					cached.choice,
+					this.modelOf(input),
 				),
 			);
 			return cached.session;
@@ -451,7 +455,11 @@ export class SimulationSessionService {
 		const binding = await this.bindingFor(described.config, input.user);
 		if (binding.digest === cached.bindingDigest && this.sessions.touch(key)) {
 			cached.session.updateCapabilities(
-				await this.capabilitiesFor(withBindingGaps(described, binding), cached.choice),
+				await this.capabilitiesFor(
+					withBindingGaps(described, binding),
+					cached.choice,
+					this.modelOf(input),
+				),
 			);
 			return cached.session;
 		}
@@ -700,7 +708,8 @@ export class SimulationSessionService {
 			? (knownBinding ?? (await this.bindingFor(describedAgent.config, input.user)))
 			: undefined;
 		const described = binding ? withBindingGaps(describedAgent, binding) : describedAgent;
-		const capabilities = await this.capabilitiesFor(described, choice);
+		const model = this.modelOf(input);
+		const capabilities = await this.capabilitiesFor(described, choice, model);
 		// Read before the world opens, so a reset during the open makes the saves of this world fail.
 		const generation = await this.readGeneration(sessionKey(input));
 		let world: SimulationWorld | undefined;
@@ -712,7 +721,7 @@ export class SimulationSessionService {
 		} else {
 			try {
 				world = await backend.openWorld({
-					...worldInput(input, described, choice, input.message),
+					...worldInput(input, described, choice, input.message, model),
 					...(lostWorld ? { lostWorld } : {}),
 					...(input.signal ? { signal: input.signal } : {}),
 				});
@@ -1118,12 +1127,13 @@ export class SimulationSessionService {
 					// The chat input that an open gives, so the restored world is the same world. A world
 					// saved without its first message gets the message of the turn.
 					const firstMessage = saved.firstMessage ?? message;
+					const model = this.modelOf(owner);
 					world = await backend.restoreWorld(
 						saved.worldId,
 						saved.world,
-						worldInput(owner, described, saved.choice, firstMessage),
+						worldInput(owner, described, saved.choice, firstMessage, model),
 					);
-					const capabilities = await this.capabilitiesFor(described, saved.choice);
+					const capabilities = await this.capabilitiesFor(described, saved.choice, model);
 					if ((await store.revision(key)) === revision) {
 						const session = this.cacheSession(
 							owner,
@@ -1239,7 +1249,15 @@ export class SimulationSessionService {
 		user: User,
 	): Promise<ToolTestCapability[]> {
 		const described = await this.describeAgent(agentId, projectId);
-		return await this.capabilitiesFor(described, await this.simulatorFlag.pick(user));
+		return await this.capabilitiesFor(
+			described,
+			await this.simulatorFlag.pick(user),
+			this.modelOf({ user, agentId, projectId }),
+		);
+	}
+
+	private modelOf({ user, agentId, projectId }: Omit<SessionOwner, 'testChatId'>): SimulatorModel {
+		return this.testChatModel.forChat({ userId: user.id, agentId, projectId });
 	}
 
 	/**
@@ -1398,6 +1416,7 @@ export class SimulationSessionService {
 	private async capabilitiesFor(
 		{ agent, hostGaps }: DescribedAgent,
 		choice: TestChatSimulatorChoice,
+		model: SimulatorModel,
 	): Promise<ToolTestCapability[]> {
 		const forBackend = agent.tools.filter((tool) => !hostGaps.has(tool.toolName));
 		const backend = this.backendFor(choice);
@@ -1406,9 +1425,10 @@ export class SimulationSessionService {
 		if (backend && forBackend.length > 0) {
 			try {
 				const forDescribe = { ...agent, tools: forBackend };
-				const described = choice.providers
-					? await backend.describeTools(forDescribe, { providers: choice.providers })
-					: await backend.describeTools(forDescribe);
+				const described = await backend.describeTools(forDescribe, {
+					model,
+					...(choice.providers ? { providers: choice.providers } : {}),
+				});
 				served = new Map(described.map((tool) => [tool.toolName, tool]));
 			} catch (error) {
 				describeFailed = true;
@@ -1610,6 +1630,7 @@ function worldInput(
 	described: DescribedAgent,
 	choice: TestChatSimulatorChoice,
 	message: string,
+	model: SimulatorModel,
 ): OpenWorldInput {
 	const { agent, hostGaps } = described;
 	return {
@@ -1618,6 +1639,7 @@ function worldInput(
 		// Tools n8n blocks (SSE MCP servers, custom code) stay out of the world too.
 		agent: { ...agent, tools: agent.tools.filter((tool) => !hostGaps.has(tool.toolName)) },
 		firstMessage: message,
+		model,
 		...(choice.providers ? { providers: choice.providers } : {}),
 	};
 }
