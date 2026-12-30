@@ -4,6 +4,7 @@ export type DependencyType =
 	| 'dataTableId'
 	| 'errorWorkflow'
 	| 'errorWorkflowParent'
+	| 'mcpServerUsage'
 	| 'workflowCall'
 	| 'workflowParent';
 
@@ -16,12 +17,14 @@ export interface ResolvedDependency {
 	type: DependencyType;
 	id: string;
 	name: string;
-	/** Project ID — included for agents and data tables so the frontend can build a direct link */
+	/** Project ID — included for agents, custom MCP servers and data tables so the frontend can build a direct link */
 	projectId?: string;
 	unavailable?: boolean;
 	/**
 	 * The workflow versions that hold the link. Set only when the caller asks for it, and only on
-	 * links read from the workflow dependency index (not on agent usage).
+	 * links read from the workflow dependency index (not on agent usage). On a custom MCP server
+	 * item it is always set: the server versions that have a tool for the resource. An unpublish
+	 * affects only a server whose published version has the tool.
 	 */
 	versions?: DependencyVersion[];
 	/** Set only on a workflow item whose workflow is archived. */
@@ -32,7 +35,7 @@ export interface ResolvedDependenciesResult {
 	dependencies: ResolvedDependency[];
 	/** Number of dependencies the user does not have access to view */
 	inaccessibleCount: number;
-	/** Unique inaccessible workflow parents and agents affected by unpublishing */
+	/** Unique inaccessible workflow parents, agents and custom MCP servers affected by unpublishing */
 	inaccessibleAffectedCount?: number;
 }
 
