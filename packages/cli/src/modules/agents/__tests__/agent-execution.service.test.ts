@@ -54,6 +54,7 @@ import { SystemAgentRegistry } from '../system-agents/system-agent-registry';
 import type { SystemAgentProvider } from '../system-agents/system-agent.types';
 import type { EventService } from '@n8n/backend-services';
 import { AgentQueueMetrics } from '../queue/agent-queue-metrics';
+import type { AgentErrorWorkflowService } from '../agent-error-workflow.service';
 import { runAsAgentTurnJob } from '../queue/agent-turn-job-context';
 import { testCluster } from './test-utils/cluster';
 
@@ -150,6 +151,7 @@ describe('AgentExecutionService', () => {
 	const queueRepository = mock<AgentMessageQueueRepository>();
 	const messageRepository = mock<AgentMessageRepository>();
 	const attentionFlags = mock<AgentAttentionFlagRepository>();
+	const agentErrorWorkflowService = mock<AgentErrorWorkflowService>();
 	let systemAgentRegistry: SystemAgentRegistry;
 
 	beforeEach(() => {
@@ -209,6 +211,7 @@ describe('AgentExecutionService', () => {
 			testCluster({ instanceKey: 'instance-a' }),
 			new AgentQueueMetrics(),
 			agentsConfig,
+			agentErrorWorkflowService,
 		);
 	});
 
@@ -1619,6 +1622,7 @@ describe('AgentExecutionService', () => {
 				testCluster({ instanceKey: 'instance-a' }),
 				new AgentQueueMetrics(),
 				agentsConfig,
+				agentErrorWorkflowService,
 			);
 
 			const record = makeMessageRecord({
@@ -1735,6 +1739,7 @@ describe('AgentExecutionService', () => {
 					testCluster({ instanceKey: 'instance-a' }),
 					new AgentQueueMetrics(),
 					agentsConfig,
+					agentErrorWorkflowService,
 				);
 
 				const record = makeMessageRecord({
@@ -2535,6 +2540,7 @@ describe('AgentExecutionService', () => {
 				testCluster({ instanceKey: 'instance-a' }),
 				new AgentQueueMetrics(),
 				agentsConfig,
+				agentErrorWorkflowService,
 			);
 			const partial = [{ type: 'text', content: 'Partial', timestamp: 1, endTime: 2 }] as const;
 			agentExecutionRepository.updateIfRunning.mockResolvedValue(true);
@@ -2627,6 +2633,57 @@ describe('AgentExecutionService', () => {
 				expect.any(Object),
 				undefined,
 			);
+		});
+
+		it('starts the error workflow only after a successful error write', async () => {
+			await service.finalizeExecution('execution-1', {
+				threadId: 'thread-1',
+				agentId: 'agent-1',
+				agentName: 'Agent',
+				projectId: 'project-1',
+				userMessage: 'Run',
+				source: 'chat',
+				record: makeMessageRecord({ finishReason: 'error', error: 'boom' }),
+			});
+
+			expect(agentErrorWorkflowService.maybeStart).toHaveBeenCalledWith(
+				expect.objectContaining({
+					agentId: 'agent-1',
+					executionId: 'execution-1',
+					status: 'error',
+					error: 'boom',
+				}),
+			);
+		});
+
+		it('does not start the error workflow when the terminal write fails', async () => {
+			agentExecutionRepository.updateIfRunning.mockResolvedValue(false);
+
+			await expect(
+				service.finalizeExecution('execution-1', {
+					threadId: 'thread-1',
+					agentId: 'agent-1',
+					agentName: 'Agent',
+					projectId: 'project-1',
+					userMessage: 'Run',
+					record: makeMessageRecord({ finishReason: 'error', error: 'boom' }),
+				}),
+			).rejects.toThrow('no longer running');
+
+			expect(agentErrorWorkflowService.maybeStart).not.toHaveBeenCalled();
+		});
+
+		it('does not start the error workflow for a successful turn', async () => {
+			await service.finalizeExecution('execution-1', {
+				threadId: 'thread-1',
+				agentId: 'agent-1',
+				agentName: 'Agent',
+				projectId: 'project-1',
+				userMessage: 'Run',
+				record: makeMessageRecord(),
+			});
+
+			expect(agentErrorWorkflowService.maybeStart).not.toHaveBeenCalled();
 		});
 	});
 
@@ -3959,6 +4016,7 @@ describe('AgentExecutionService', () => {
 				testCluster({ instanceKey: 'instance-a' }),
 				new AgentQueueMetrics(),
 				agentsConfig,
+				agentErrorWorkflowService,
 				wakeupTimerRepository,
 			);
 
